@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gemini 2.5 Flash Chat</title>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <style>
+        :root { --bg: #f4f7f6; --primary: #1a73e8; --chat-bg: #fff; }
+        body { font-family: -apple-system, system-ui, sans-serif; background: var(--bg); margin: 0; display: flex; flex-direction: column; height: 100vh; }
+        #chat-container { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 15px; }
+        .msg { max-width: 80%; padding: 12px 16px; border-radius: 15px; line-height: 1.5; word-wrap: break-word; }
+        .user { align-self: flex-end; background: var(--primary); color: white; }
+        .ai { align-self: flex-start; background: var(--chat-bg); box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        #suggestions { display: flex; gap: 10px; padding: 10px 20px; flex-wrap: wrap; }
+        .suggest-btn { background: #e8f0fe; border: 1px solid var(--primary); color: var(--primary); padding: 8px 15px; border-radius: 20px; cursor: pointer; font-size: 0.9em; transition: 0.2s; }
+        .suggest-btn:hover { background: var(--primary); color: white; }
+        #input-area { padding: 20px; background: white; border-top: 1px solid #ddd; display: flex; gap: 10px; }
+        input { flex: 1; padding: 12px; border: 1px solid #ccc; border-radius: 8px; outline: none; }
+        button#send-btn { background: var(--primary); color: white; border: none; padding: 0 20px; border-radius: 8px; cursor: pointer; }
+    </style>
+</head>
+<body>
+
+<div id="chat-container"></div>
+<div id="suggestions"></div>
+
+<div id="input-area">
+    <input type="text" id="user-input" placeholder="輸入訊息..." autocomplete="off">
+    <button id="send-btn">發送</button>
+</div>
+
+<script src="config.js"></script>
+
+<script type="module">
+    import { GoogleGenerativeAI } from "https://esm.run/@google/generative-ai";
+
+    const API_KEY = window.CONFIG?.API_KEY; 
+    const MODEL_NAME = "gemini-2.5-flash"; 
+
+    if (!API_KEY) {
+        alert("錯誤：找不到 API_KEY！請確認 config.js 檔案存在且設定正確。");
+        console.error("請建立 config.js 並設定 window.CONFIG = { API_KEY: '你的Key' };");
+    }
+
+    const genAI = new GoogleGenerativeAI(API_KEY);
+    const model = genAI.getGenerativeModel({ model: MODEL_NAME });
+    const chat = model.startChat({ history: [] });
+
+    const chatContainer = document.getElementById('chat-container');
+    const suggestionsDiv = document.getElementById('suggestions');
+    const userInput = document.getElementById('user-input');
+    const sendBtn = document.getElementById('send-btn');
+
+    function appendMessage(role, text) {
+        const div = document.createElement('div');
+        div.className = `msg ${role}`;
+        div.innerHTML = role === 'ai' ? (typeof marked !== 'undefined' ? marked.parse(text) : text) : text;
+        chatContainer.appendChild(div);
+        chatContainer.scrollTop = chatContainer.scrollHeight;
+        return div;
+    }
+
+    async function generateSuggestions(lastAiResponse) {
+        suggestionsDiv.innerHTML = ''; 
+        try {
+            const prompt = `根據以下對話內容，提供3個簡短的、提問者可能會想了解的後續問題（每個不超過15字）。請直接輸出這三個問題，中間用分號隔開。對話內容：${lastAiResponse}`;
+            const result = await model.generateContent(prompt);
+            const suggestions = result.response.text().split(/[;；\n]/).filter(s => s.trim()).slice(0, 3);
+            
+            suggestions.forEach(text => {
+                const btn = document.createElement('button');
+                btn.className = 'suggest-btn';
+                btn.innerText = text.trim().replace(/^\d\.?\s?/, ''); 
+                btn.onclick = () => handleSend(btn.innerText);
+                suggestionsDiv.appendChild(btn);
+            });
+        } catch (e) { console.error("建議生成失敗", e); }
+    }
+
+    async function handleSend(text) {
+        const message = text || userInput.value.trim();
+        if (!message || !API_KEY) return;
+
+        userInput.value = '';
+        suggestionsDiv.innerHTML = '';
+        appendMessage('user', message);
+
+        const loadingDiv = appendMessage('ai', '正在思考...');
+
+        try {
+            const result = await chat.sendMessage(message + '請使用繁體中文回答，並且不應在回答後詢問使用者還需要什麼幫助。');
+            const aiText = result.response.text();
+            loadingDiv.innerHTML = marked.parse(aiText);
+            await generateSuggestions(aiText);
+        } catch (error) {
+            loadingDiv.innerText = "錯誤: " + error.message;
+        }
+    }
+
+    sendBtn.onclick = () => handleSend();
+    userInput.addEventListener('keypress', (e) => { if(e.key === 'Enter') handleSend(); });
+</script>
+
+</body>
+</html>
